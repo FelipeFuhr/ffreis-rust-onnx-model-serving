@@ -139,13 +139,12 @@ async fn acquire_inflight_permit(
     .await
     {
         Ok(Ok(permit)) => Ok(permit),
-        _ => Err(Box::new(
-            (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({"error": "too_many_requests"})),
-            )
-                .into_response(),
-        )),
+        _ => Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error": "too_many_requests"})),
+        )
+            .into_response()
+            .into()),
     }
 }
 
@@ -154,20 +153,19 @@ async fn parse_and_validate_request(
     payload: &[u8],
     content_type: &str,
 ) -> Result<(ParsedInput, usize), Box<AxumResponse>> {
-    let parsed = state.parse_payload(payload, content_type).map_err(|err| {
-        Box::new((StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())
-    })?;
-    let batch = parsed.batch_size().map_err(|err| {
-        Box::new((StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())
-    })?;
+    let parsed = state
+        .parse_payload(payload, content_type)
+        .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?;
+    let batch = parsed
+        .batch_size()
+        .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?;
     if batch > state.cfg.max_records {
-        return Err(Box::new(
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": format!("too_many_records: {batch} > {}", state.cfg.max_records) })),
-            )
-                .into_response(),
-        ));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("too_many_records: {batch} > {}", state.cfg.max_records) })),
+        )
+            .into_response()
+            .into());
     }
     Ok((parsed, batch))
 }
@@ -178,20 +176,18 @@ async fn predict_and_format(
     accept: &str,
 ) -> Result<(Vec<u8>, String), Box<AxumResponse>> {
     let adapter = state.ensure_adapter_loaded().await.map_err(|err| {
-        Box::new(
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": err })),
-            )
-                .into_response(),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
         )
+            .into_response()
     })?;
-    let predictions = adapter.predict(parsed).map_err(|err| {
-        Box::new((StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())
-    })?;
-    state.format_output(predictions, accept).map_err(|err| {
-        Box::new((StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())
-    })
+    let predictions = adapter
+        .predict(parsed)
+        .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?;
+    Ok(state
+        .format_output(predictions, accept)
+        .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?)
 }
 
 pub(crate) async fn http_live() -> impl IntoResponse {
