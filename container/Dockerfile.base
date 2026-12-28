@@ -3,10 +3,26 @@ ARG BASE_DIGEST=__BASE_DIGEST__
 FROM ${BASE_IMAGE}@${BASE_DIGEST}
 
 # Upgrade security-sensitive packages not yet in the pinned base digest,
-# then create the unprivileged user. Keep both in one layer to minimise size.
+# drop Canonical's pebble process supervisor (not apt-managed, so --only-upgrade
+# can't patch it; we never invoke it — scripts/entrypoint.sh is our own init),
+# then create the unprivileged user. Keep it all in one layer to minimise size.
+#
+# These are already-installed packages being upgraded in place to whatever
+# the latest security patch in the archive snapshot is, on purpose: pinning
+# exact versions here would mean editing this file for every point release
+# instead of always picking up the current fix.
+# hadolint ignore=DL3008
 RUN apt-get update \
-    && apt-get install -y --only-upgrade libssl3t64 openssl-provider-legacy \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        libssl3t64 \
+        openssl-provider-legacy \
+        libc-bin \
+        libc-gconv-modules-extra \
+        libc6 \
+        login.defs \
+        passwd \
     && rm -rf /var/lib/apt/lists/* \
+    && rm -f /usr/bin/pebble \
     && (getent group appgroup >/dev/null 2>&1 || groupadd -g 10001 appgroup) \
     && (id -u appuser >/dev/null 2>&1 || useradd -u 10001 -g appgroup -m -s /usr/sbin/nologin appuser) \
     && install -d -m 0750 -o appuser -g appgroup /app

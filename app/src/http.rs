@@ -131,7 +131,7 @@ pub(crate) fn header_value_with_fallback(
 
 async fn acquire_inflight_permit(
     state: &Arc<AppState>,
-) -> Result<OwnedSemaphorePermit, AxumResponse> {
+) -> Result<OwnedSemaphorePermit, Box<AxumResponse>> {
     match timeout(
         Duration::from_secs_f64(state.cfg.acquire_timeout_s.max(0.0)),
         state.inflight.clone().acquire_owned(),
@@ -143,7 +143,8 @@ async fn acquire_inflight_permit(
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({"error": "too_many_requests"})),
         )
-            .into_response()),
+            .into_response()
+            .into()),
     }
 }
 
@@ -151,7 +152,7 @@ async fn parse_and_validate_request(
     state: &Arc<AppState>,
     payload: &[u8],
     content_type: &str,
-) -> Result<(ParsedInput, usize), AxumResponse> {
+) -> Result<(ParsedInput, usize), Box<AxumResponse>> {
     let parsed = state
         .parse_payload(payload, content_type)
         .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?;
@@ -163,7 +164,8 @@ async fn parse_and_validate_request(
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": format!("too_many_records: {batch} > {}", state.cfg.max_records) })),
         )
-            .into_response());
+            .into_response()
+            .into());
     }
     Ok((parsed, batch))
 }
@@ -172,7 +174,7 @@ async fn predict_and_format(
     state: &Arc<AppState>,
     parsed: &ParsedInput,
     accept: &str,
-) -> Result<(Vec<u8>, String), AxumResponse> {
+) -> Result<(Vec<u8>, String), Box<AxumResponse>> {
     let adapter = state.ensure_adapter_loaded().await.map_err(|err| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -183,9 +185,9 @@ async fn predict_and_format(
     let predictions = adapter
         .predict(parsed)
         .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?;
-    state
+    Ok(state
         .format_output(predictions, accept)
-        .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())
+        .map_err(|err| (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response())?)
 }
 
 pub(crate) async fn http_live() -> impl IntoResponse {
@@ -235,16 +237,16 @@ pub(crate) async fn http_invocations(
     let (content_type, accept) = resolve_request_media_types(&headers, &state.cfg);
     let _permit = match acquire_inflight_permit(&state).await {
         Ok(permit) => permit,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let (parsed, _) =
         match parse_and_validate_request(&state, payload.as_ref(), &content_type).await {
             Ok(value) => value,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
     let (body, output_content_type) = match predict_and_format(&state, &parsed, &accept).await {
         Ok(value) => value,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     build_success_response(body, output_content_type)
 }

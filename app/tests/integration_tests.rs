@@ -503,6 +503,63 @@ async fn multi_input_missing_key_maps_to_http_400_and_grpc_invalid_argument() {
 }
 
 #[tokio::test]
+async fn http_invocations_returns_500_when_model_fails_to_load() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let cfg = AppConfig {
+        model_type: "onnx".to_string(),
+        model_dir: tmp.path().to_string_lossy().to_string(),
+        model_filename: "missing.onnx".to_string(),
+        ..AppConfig::default()
+    };
+    let (http_base, http_handle) = start_http_server(cfg).await;
+    let client = reqwest::Client::new();
+
+    let response = post_json_invocations(
+        &client,
+        &http_base,
+        br#"{"instances":[[1.0,2.0],[3.0,4.0]]}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let body: serde_json::Value = response.json().await.expect("json body");
+    assert!(body["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("ONNX model not found"));
+
+    http_handle.abort();
+}
+
+#[tokio::test]
+async fn http_invocations_returns_400_when_rows_have_inconsistent_feature_counts() {
+    let (_tmp, cfg) = build_cfg_with_temp_model();
+    let (http_base, http_handle) = start_http_server(cfg).await;
+    let client = reqwest::Client::new();
+    assert!(
+        poll_until_ready(&client, &http_base).await,
+        "HTTP server should start"
+    );
+
+    let response = post_json_invocations(
+        &client,
+        &http_base,
+        br#"{"instances":[[1.0,2.0],[3.0]]}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = response.json().await.expect("json body");
+    assert!(body["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("inconsistent feature counts"));
+
+    http_handle.abort();
+}
+
+#[tokio::test]
 async fn readiness_endpoints_return_500_when_model_dir_missing() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let cfg = AppConfig {

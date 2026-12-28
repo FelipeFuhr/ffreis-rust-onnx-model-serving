@@ -4,11 +4,3 @@ remotes:
     configs:
       - lefthook/base.yml
       - lefthook/rust.yml
-
-pre-push:
-  parallel: false
-  commands:
-    lint:
-      run: make lint
-    test:
-      run: make test
